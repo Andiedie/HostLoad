@@ -111,10 +111,10 @@ final class Monitor {
         source.resume()
     }
 
-    func refresh(force: Bool = false) {
+    func refresh(force: Bool = false, id: String? = nil) {
         guard !suspended else { return }
         let now = Date()
-        for target in targets where pending[target] == nil && !queued.contains(target) {
+        for target in targets where (id == nil || target.id == id) && pending[target] == nil && !queued.contains(target) {
             if force || (states[target]?.retryAfter ?? .distantPast) <= now { queued.append(target) }
         }
         drain()

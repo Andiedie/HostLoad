@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings = Settings.load()
     private lazy var monitor = Monitor(settings: settings)
     private var dashboard: Dashboard?
+    private var latest: [HostRow] = []
     private var preferences: SettingsWindow?
     private var settingsCloseObserver: NSObjectProtocol?
     private var powerObservers: [NSObjectProtocol] = []
@@ -13,8 +14,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dashboard = Dashboard(onSettings: { [weak self] in self?.showSettings() },
                                   onRefresh: { [weak self] in self?.monitor.refresh(force: true) },
                                   onQuit: { NSApp.terminate(nil) })
+        dashboard.onHost = { [weak self] id in self?.monitor.refresh(force: true, id: id) }
         self.dashboard = dashboard
-        monitor.onChange = { [weak dashboard] rows, settings in dashboard?.update(rows: rows, settings: settings) }
+        monitor.onChange = { [weak self] rows, settings in
+            self?.latest = rows
+            self?.dashboard?.update(rows: rows, settings: settings)
+            self?.preferences?.updatePreview(rows)
+        }
         let notifications = NSWorkspace.shared.notificationCenter
         powerObservers.append(notifications.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.monitor.suspend() })
         powerObservers.append(notifications.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.monitor.resume() })
@@ -29,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             preferences?.window?.makeKeyAndOrderFront(nil)
             return
         }
-        preferences = SettingsWindow(settings: settings) { [weak self] newSettings in
+        preferences = SettingsWindow(settings: settings, rows: latest) { [weak self] newSettings in
             guard let self else { return }
             self.settings = newSettings
             newSettings.save()

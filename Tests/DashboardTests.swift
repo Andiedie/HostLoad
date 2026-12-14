@@ -11,6 +11,23 @@ struct DashboardTests {
         settings.interval = 60
         settings.showMemory = true
         settings.menuWindow = 1
+        var stacked = Settings()
+        guard stacked.menuStyle == 3 else { print("FAIL stacked menu should be the new default"); exit(1) }
+        stacked.menuHostLimit = 3
+        let stack = StatusSummary(orderedRows: hosts, settings: stacked, now: now)
+        let bar = stack.image()!
+        precondition(bar.size.height == 20 && bar.size.width < 168 && stack.overflow?.string == "+117")
+        for flip in [false, true] {
+            let regions = stack.helpRegions(in: NSRect(x: 0, y: 0, width: stack.width+10, height: 22), flipped: flip, showMemory: true)
+            precondition(regions.count == 7 && regions[6].target == .more(3))
+            precondition(regions[0].target == .load(0) && regions[1].target == .memory(0))
+            precondition((regions[0].rect.midY < regions[2].rect.midY) == flip)
+            precondition(!regions[0].rect.intersects(regions[1].rect))
+        }
+        stacked.menuHostLimit = 5
+        let groups = StatusSummary(orderedRows: hosts, settings: stacked, now: now)
+        precondition(groups.width > stack.width && groups.columns.count == 5)
+        precondition(groups.helpRegions(in: NSRect(x: 0, y: 0, width: groups.width, height: 22), flipped: true, showMemory: true).count == 11)
         let four = try! JSONDecoder().decode(Settings.self, from: Data(#"{"menuHostLimit":4}"#.utf8))
         let fourMenu = StatusSummary(orderedRows: Array(hosts.prefix(4)), settings: four, now: now)
         precondition(fourMenu.columns.count == 4 && fourMenu.overflow == nil, "A fourth host must have a full menu column even with long aliases")
@@ -35,7 +52,7 @@ struct DashboardTests {
         print("Menu columns, load thresholds and overflow passed")
 
         _ = NSApplication.shared
-        let panel = DashboardPanel(onSettings: {}, onRefresh: {}, onQuit: {})
+        let panel = DashboardPanel(onSettings: {}, onRefresh: {})
         panel.update(rows: hosts, settings: settings, now: now)
         let root = panel.view
         root.layoutSubtreeIfNeeded()
@@ -53,13 +70,14 @@ struct DashboardTests {
                              pressure: 2, compressedBytes: 2_684_354_560, psi: nil)
         let local = HostRow(id: "local", title: "本机", reading: darwin, error: nil)
         let linuxWithPSI = Reading(date: now, platform: "Linux", cores: 10, loads: [1.01, 1.12, 1.46], pressure: nil, compressedBytes: nil, psi: 0.01)
-        let defaultMenu = StatusSummary(orderedRows: [local, HostRow(id: "mini", title: "mini", reading: darwin, error: nil), HostRow(id: "mason", title: "mason", reading: linuxWithPSI, error: nil)], settings: Settings(), now: now)
+        var classic = Settings(); classic.menuStyle = 0
+        let defaultMenu = StatusSummary(orderedRows: [local, HostRow(id: "node", title: "node", reading: darwin, error: nil), HostRow(id: "build", title: "build", reading: linuxWithPSI, error: nil)], settings: classic, now: now)
         precondition(defaultMenu.width <= 165, "Three hosts including memory should fit in 165 points")
-        precondition(defaultMenu.columns.map { $0.label.string.components(separatedBy: " ")[0] } == ["本机", "mini", "mason"])
+        precondition(defaultMenu.columns.map { $0.label.string.components(separatedBy: " ")[0] } == ["本机", "node", "build"])
         precondition(defaultMenu.columns.last?.label.string.hasSuffix("●") == true && defaultMenu.accessibility.contains("0.01%") && defaultMenu.overflow == nil)
-        let mini = HostRow(id: "mini", title: "mini", reading: darwin, error: nil)
-        let mason = HostRow(id: "mason", title: "mason", reading: linuxWithPSI, error: nil)
-        var withPrevious = mason
+        let node = HostRow(id: "node", title: "node", reading: darwin, error: nil)
+        let build = HostRow(id: "build", title: "build", reading: linuxWithPSI, error: nil)
+        var withPrevious = build
         withPrevious.previousLoads = [0.5, 1.13, 2.0]
         for (i, arrow) in ["↑", "→", "↓"].enumerated() {
             var window = Settings(); window.menuWindow = i
@@ -67,6 +85,13 @@ struct DashboardTests {
             precondition(summary.columns[0].value.string.hasSuffix(arrow), "Selected load window must show its actual direction")
         }
         let dash = Dashboard(onSettings: {}, onRefresh: {}, onQuit: {})
+        precondition(dash.contextMenu().items.map(\.title) == ["主机概览", "全部刷新", "设置", "", "退出 HostLoad"])
+        var renamed = Settings()
+        renamed.hosts = ["web"]
+        renamed.names = ["ssh:web": "Lab"]
+        renamed.ranking = ["ssh:web", "local"]
+        dash.update(rows: [local, HostRow(id: "ssh:web", title: "web", reading: linux, error: nil)], settings: renamed)
+        precondition(dash.help(for: .load(0)).hasPrefix("Lab ·"))
         dash.update(rows: [local, withPrevious], settings: Settings())
         let regions = defaultMenu.helpRegions(in: NSRect(x: 0, y: 0, width: defaultMenu.width + 12, height: 22), flipped: true, showMemory: true)
         precondition(regions.map(\.target) == [.memory(0), .load(0), .memory(1), .load(1), .memory(2), .load(2)])
@@ -87,7 +112,7 @@ struct DashboardTests {
             precondition(dash.help(for: .memory(0)).contains(word))
             precondition(dash.help(for: .load(0)).contains("↑ 上升") && dash.help(for: .load(0)).contains("上次为 0.50"))
         }
-        let many = [local, mini, mason, pressureRow("Linux", nil, 0)]
+        let many = [local, node, build, pressureRow("Linux", nil, 0)]
         var three = Settings(); three.menuHostLimit = 3
         let overflow = StatusSummary(orderedRows: many, settings: three, now: now)
         precondition(overflow.helpRegions(in: NSRect(x: 0, y: 0, width: overflow.width + 12, height: 22), flipped: true, showMemory: true).last?.target == .more(overflow.columns.count))
@@ -135,13 +160,23 @@ struct DashboardTests {
         precondition(staleStatus.columns[0].label.string.hasSuffix("◌") && !staleStatus.columns[0].value.string.contains("↑"))
         var compact = Settings()
         compact.menuStyle = 1
-        let narrow = StatusSummary(orderedRows: [local, mini, mason], settings: compact, now: now)
+        let narrow = StatusSummary(orderedRows: [local, node, build], settings: compact, now: now)
         precondition(narrow.columns.count == 3 && narrow.overflow == nil && narrow.width < defaultMenu.width)
         compact.showMemory = false
-        let loadOnly = StatusSummary(orderedRows: [local, mini, mason], settings: compact, now: now)
+        let loadOnly = StatusSummary(orderedRows: [local, node, build], settings: compact, now: now)
         precondition(loadOnly.columns.count == 3 && loadOnly.columns[0].label.string == "本机")
         precondition(loadOnly.columns[2].value.string == "1.0" && !loadOnly.accessibility.contains("PSI"))
         panel.update(rows: [local, offline], settings: settings, now: now)
+        precondition(panel.preferredContentSize.width <= 440)
+        var refreshes = [String]()
+        panel.onHost = { refreshes.append($0) }
+        panel.toggle(local.id)
+        precondition(panel.expanded == local.id && table.rect(ofRow: 0).height > table.rect(ofRow: 1).height)
+        panel.update(rows: [local, offline], settings: settings, now: now)
+        precondition(panel.expanded == local.id)
+        let buttons = table.view(atColumn: 0, row: 1, makeIfNecessary: true)!.subviews.compactMap { $0 as? NSButton }
+        buttons.first { $0.toolTip == "重试" }!.performClick(nil)
+        precondition(refreshes == [offline.id] && panel.expanded == local.id)
         precondition(cellText(0).contains("▲  内存吃紧") && cellText(0).contains("2.50 GiB") && cellText(0).contains("换出"))
         precondition(!cellText(0).contains("警告或严重") && !cellText(1).contains("任务等待内存的时间占比"))
         func tip(_ row: Int, starting label: String) -> String {
@@ -161,10 +196,20 @@ struct DashboardTests {
         precondition(scroll.scrollerStyle == .overlay && scroll.verticalScroller?.scrollerStyle == .overlay && scroll.autohidesScrollers, "Long lists use a native overlay scroller in a window")
         precondition(panel.preferredContentSize.height >= min(70 + table.rowHeight * 4, (NSScreen.main?.visibleFrame.height ?? 800) - 55), "Four hosts should fit without scrolling when the screen permits")
         panel.update(rows: [local, offline], settings: settings, now: now)
+        panel.toggle(offline.id)
         let failure = cellText(1)
         precondition(failure.contains("离线") && failure.contains("采样") && failure.contains("SSH 超时"))
+        panel.update(rows: hosts, settings: settings, now: now)
+        panelWindow.setContentSize(panel.preferredContentSize)
+        panelWindow.layoutIfNeeded()
+        panel.toggle(hosts.last!.id)
+        table.scrollRowToVisible(119)
+        precondition(table.visibleRect.intersects(table.rect(ofRow: 119)) && panel.expanded == hosts.last!.id)
+        panel.update(rows: Array(hosts.prefix(6)), settings: settings, now: now)
+        precondition(panel.expanded == nil && panel.preferredContentSize.height <= 410)
+        precondition(panel.preferredContentSize.height >= min(80 + table.rowHeight * 6, (NSScreen.main?.visibleFrame.height ?? 800) - 70))
         panel.update(rows: [], settings: settings, now: now)
-        precondition(table.numberOfRows == 0)
+        precondition(table.numberOfRows == 0 && panel.expanded == nil)
         print("Offscreen AppKit host list, last sample metadata, compressor size, missing PSI and empty state passed")
     }
 }

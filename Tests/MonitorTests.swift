@@ -101,6 +101,17 @@ final class Collector {
         precondition(latest[0].error == nil && latest[0].reading?.pressure == 2 && latest[0].previousLoads == nil)
         monitor.suspend()
         swapOutGaps()
+        var pair = Settings()
+        pair.hosts = ["alpha", "bravo"]
+        let single = Monitor(settings: pair)
+        single.resume()
+        Collector.requests.suffix(2).forEach { $0.finish(ok) }
+        let before = Collector.requests.count
+        single.refresh(force: true, id: "ssh:bravo")
+        single.refresh(force: true, id: "ssh:bravo")
+        single.refresh(force: true, id: "ssh:removed")
+        precondition(Collector.requests.count == before + 1 && Collector.requests.last?.host == "bravo")
+        single.suspend()
         print("PASS concurrency limit, deduplication, deselection/reselection race, sample gap, retry, suspend/resume")
     }
 }

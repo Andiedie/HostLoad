@@ -17,7 +17,7 @@ enum InstrumentStyle {
     static let accent = color(0x176A63, 0x7BD9C1)
     static let accentWash = color(0xDBEBE6, 0x294A43)
     static let secondary = color(0x566568, 0xB1C0C1)
-    static let levels = [color(0x26745F, 0x80D3AA), color(0x916600, 0xE8C56B), color(0xAC5516, 0xF4A665), color(0xAC3841, 0xFF9097)]
+    static let levels = [color(0x347761, 0x86CFAB), color(0x846433, 0xE4C283), color(0xA14D44, 0xE99B90), color(0xA03347, 0xF18898)]
 
     static func icon(_ name: String, size: CGFloat, weight: NSFont.Weight = .medium) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: weight))
@@ -44,17 +44,92 @@ final class Surface: NSView {
     }
 }
 
-/// Three signal bars echo the application icon at menu-panel and sidebar sizes.
-final class HostLoadMark: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        let side = min(bounds.width, bounds.height)
-        let box = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
-        let tile = NSBezierPath(roundedRect: box, xRadius: side * 0.25, yRadius: side * 0.25)
-        NSColor(srgbRed: 0.08, green: 0.22, blue: 0.22, alpha: 1).setFill(); tile.fill()
-        for (i, height) in [0.32, 0.56, 0.43].enumerated() {
-            let bar = NSRect(x: box.minX + side * (0.20 + Double(i) * 0.22), y: box.minY + side * 0.23, width: side * 0.15, height: side * height)
-            let colors: [NSColor] = [.init(srgbRed: 0.47, green: 0.87, blue: 0.74, alpha: 1), .init(srgbRed: 0.72, green: 0.92, blue: 0.62, alpha: 1), .init(srgbRed: 0.98, green: 0.77, blue: 0.44, alpha: 1)]
-            colors[i].setFill(); NSBezierPath(roundedRect: bar, xRadius: side * 0.06, yRadius: side * 0.06).fill()
+class TapButton: NSButton {
+    var tapped: (() -> Void)?
+    @objc func performTap() { tapped?() }
+    init(
+        _ frame: NSRect, title: String = "", icon: String? = nil, help: String? = nil, blue: Bool = false,
+        size: CGFloat = 13, action: @escaping () -> Void
+    ) {
+        super.init(frame: frame)
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryChange)
+        self.title = title
+        self.font = .systemFont(ofSize: size, weight: .medium)
+        contentTintColor = blue ? .controlAccentColor : .secondaryLabelColor
+        if let icon {
+            image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?.withSymbolConfiguration(
+                .init(pointSize: size, weight: .medium))
+            imagePosition = title.isEmpty ? .imageOnly : .imageLeading
         }
+        if let help {
+            toolTip = help
+            setAccessibilityLabel(help)
+        }
+        self.target = self
+        self.action = #selector(performTap)
+        tapped = action
+        focusRingType = .exterior
+        addTrackingArea(
+            NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                owner: self, userInfo: nil))
+    }
+    private(set) var hovering = false
+    var radius: CGFloat = 7
+    weak var excluded: NSButton?
+    private func setHover(_ show: Bool) {
+        guard show != hovering else { return }
+        hovering = show
+        needsDisplay = true
+    }
+    private func moved(_ e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        setHover(
+            isEnabled && visibleRect.contains(p) && !(excluded?.frame.contains(convert(p, to: superview)) ?? false)
+        )
+    }
+    override func mouseEntered(with e: NSEvent) { moved(e) }
+    override func mouseMoved(with e: NSEvent) { moved(e) }
+    override func mouseExited(with e: NSEvent) { setHover(false) }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        setHover(false)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isEnabled && (isHighlighted || hovering) {
+            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.145 : 0.078).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        }
+        guard let icon = image, !title.isEmpty, let font else {
+            super.draw(dirtyRect)
+            return
+        }
+        let tint = isEnabled ? (contentTintColor ?? .labelColor) : .disabledControlTextColor
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: tint]
+        let size = (title as NSString).size(withAttributes: attrs)
+        let symbol = icon.withSymbolConfiguration(.init(paletteColors: [tint])) ?? icon
+        let origin = floor((bounds.width - size.width - symbol.size.width - 4) / 2)
+        let rect = NSRect(
+            x: origin, y: round(bounds.midY - symbol.size.height / 2), width: symbol.size.width,
+            height: symbol.size.height)
+        symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        (title as NSString).draw(
+            at: NSPoint(x: rect.maxX + 4, y: round(bounds.midY - size.height / 2)), withAttributes: attrs)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+// One overlay covers the complete logical row. A refresh button, when present,
+// is placed above it and keeps its own target, tracking and accessibility label.
+final class RowButton: TapButton {
+    override func draw(_ dirtyRect: NSRect) {
+        guard isEnabled && (isHighlighted || hovering) else { return }
+        NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.094 : 0.048).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 }

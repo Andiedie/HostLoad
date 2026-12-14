@@ -151,6 +151,21 @@ struct HostMetrics {
     }
 }
 
+extension Settings {
+    func present(_ rows: [HostRow]) -> [HostRow] {
+        var result = rows.map { row -> HostRow in
+            var copy = row
+            if let name = names[row.id], !name.isEmpty { copy.title = name }
+            return copy
+        }
+        if !ranking.isEmpty {
+            let order = Dictionary(uniqueKeysWithValues: orderedIDs.enumerated().map { ($1, $0) })
+            result.sort { order[$0.id, default: Int.max] < order[$1.id, default: Int.max] }
+        }
+        return result
+    }
+}
+
 struct StatusSummary {
     enum HelpTarget: Equatable {
         case memory(Int), load(Int), more(Int), overview
@@ -206,6 +221,13 @@ struct StatusSummary {
             if settings.showMemory { detail += " · " + memory.text }
             details.append(detail)
             guard settings.menuStyle != 2 else { continue }
+            if settings.menuStyle == 3 {
+                var ratio: Double?
+                if !metrics.muted, let r = row.reading, r.cores > 0, r.loads.indices.contains(index), r.loads[index].isFinite, r.loads[index] >= 0 {
+                    ratio = r.loads[index] / Double(r.cores)
+                }
+                lines.append(Line(name: row.title, value: load.text, arrow: direction?.symbol ?? "", token: settings.showMemory ? memory.token : "", ink: load.color, memory: memory.color, ratio: ratio))
+            }
             let maxChars = compact ? 6 : 9
             let name = row.title.count > maxChars ? String(row.title.prefix(maxChars - 1)) + "…" : row.title
             let label = NSMutableAttributedString(attributedString: text(name, nameFont, metrics.muted ? .secondaryLabelColor : .labelColor))
@@ -228,11 +250,94 @@ struct StatusSummary {
             width += (columns.isEmpty ? 0 : gap) + ceil(more.size().width)
         }
         accessibility = details.joined(separator: "\n")
+        if !lines.isEmpty { width = CGFloat(groupCount) * groupWidth + (overflow.map { ceil($0.size().width) + 5 } ?? 0) }
+    }
+
+    private struct Line {
+        let name: String, value: String, arrow: String, token: String
+        let ink: NSColor, memory: NSColor
+        let ratio: Double?
+    }
+    private var lines = [Line]()
+    private var depth: Int { min(3, lines.count) }
+    private var groupWidth: CGFloat {
+        (depth == 3 ? 124 : depth == 2 ? 138 : 158) + (lines.first?.token.isEmpty == false ? 11 : 0)
+    }
+    private var groupCount: Int { (lines.count + 2) / 3 }
+
+    private func stackRegions(_ bounds: NSRect, _ flipped: Bool, _ memory: Bool) -> [HelpRegion] {
+        let x = bounds.midX - width / 2, step = bounds.height / CGFloat(depth)
+        var result = [HelpRegion]()
+        for i in lines.indices {
+            let y = bounds.minY + CGFloat(flipped ? i % 3 : depth - 1 - i % 3) * step
+            let start = x + CGFloat(i / 3) * groupWidth
+            let region = bounds.intersection(NSRect(x: start, y: y, width: groupWidth, height: step))
+            guard !region.isEmpty else { continue }
+            let (marker, load) = region.divided(atDistance: memory ? 12 : 0, from: .maxXEdge)
+            result.append(HelpRegion(rect: load, target: .load(i)))
+            if memory { result.append(HelpRegion(rect: marker, target: .memory(i))) }
+        }
+        if overflow != nil {
+            let left = x + CGFloat(groupCount) * groupWidth
+            if left < bounds.maxX {
+                result.append(HelpRegion(rect: NSRect(x: left, y: bounds.minY, width: bounds.maxX - left, height: bounds.height), target: .more(lines.count)))
+            }
+        }
+        return result
+    }
+
+    private func stackImage() -> NSImage {
+        let image = NSImage(size: NSSize(width: width, height: 20), flipped: true) { rect in
+            let font = NSFont.monospacedDigitSystemFont(ofSize: depth == 3 ? 6.5 : depth == 2 ? 8 : 10, weight: .semibold)
+            let trackH: CGFloat = depth == 3 ? 3 : depth == 2 ? 4 : 6
+            let nameW: CGFloat = depth == 3 ? 34 : depth == 2 ? 40 : 48
+            let trackW: CGFloat = 47
+            let spacing: CGFloat = depth == 3 ? 7 : 10
+            let scale = max(1, abs(NSGraphicsContext.current?.cgContext.ctm.a ?? 2))
+            func aligned(_ n: CGFloat) -> CGFloat { (n * scale).rounded() / scale }
+            for (i, line) in lines.enumerated() {
+                let x = CGFloat(i / 3) * groupWidth + 2
+                let y = rect.midY + (CGFloat(i % 3) - CGFloat(depth - 1) / 2) * spacing
+                let end = x + groupWidth - (line.token.isEmpty ? 5 : 16)
+                func draw(_ text: String, _ left: CGFloat, _ w: CGFloat, _ ink: NSColor, right: Bool = false) {
+                    let style = NSMutableParagraphStyle()
+                    style.alignment = right ? .right : .left
+                    style.lineBreakMode = .byTruncatingMiddle
+                    let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: style])
+                    let h = string.size().height
+                    string.draw(with: NSRect(x: aligned(left), y: aligned(y - h/2), width: w, height: ceil(h)+1), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                }
+                draw(line.name, x, nameW, line.ratio == nil ? .secondaryLabelColor : .labelColor)
+                let track = NSRect(x: x + nameW + 3, y: aligned(y - trackH/2), width: trackW, height: trackH)
+                func pill(_ width: CGFloat, _ color: NSColor) {
+                    guard width > 0 else { return }
+                    var fill = track
+                    fill.size.width = width
+                    color.setFill()
+                    NSBezierPath(roundedRect: fill, xRadius: trackH/2, yRadius: trackH/2).fill()
+                }
+                pill(trackW, NSColor.labelColor.withAlphaComponent(0.16))
+                if let ratio = line.ratio {
+                    pill(aligned(trackW * min(1, max(0, ratio / 2))), line.ink)
+                    NSColor.labelColor.withAlphaComponent(0.75).setFill()
+                    NSRect(x: aligned(track.midX), y: track.minY-0.5, width: 1/scale, height: trackH+1).fill()
+                }
+                draw(line.value, track.maxX+2, end-8-track.maxX-2, line.ink, right: true)
+                draw(line.arrow, end-8, 9, .labelColor, right: true)
+                draw(line.token, end+4, 11, line.memory)
+            }
+            if let overflow { overflow.draw(at: NSPoint(x: CGFloat(groupCount)*groupWidth+3, y: aligned(rect.midY - overflow.size().height/2))) }
+            return true
+        }
+        image.cacheMode = .never
+        image.isTemplate = false
+        return image
     }
 
     func helpRegions(in bounds: NSRect, flipped: Bool, showMemory: Bool) -> [HelpRegion] {
         guard !bounds.isEmpty else { return [] }
         guard !columns.isEmpty else { return [HelpRegion(rect: bounds, target: .overview)] }
+        if !lines.isEmpty { return stackRegions(bounds, flipped, showMemory) }
         var x = bounds.midX - width / 2
         var regions: [HelpRegion] = []
         for (index, column) in columns.enumerated() {
@@ -255,6 +360,7 @@ struct StatusSummary {
 
     func image() -> NSImage? {
         guard width > 0 else { return nil }
+        if !lines.isEmpty { return stackImage() }
         let height: CGFloat = 22
         let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
             var x: CGFloat = 0
@@ -273,14 +379,16 @@ struct StatusSummary {
 
 @MainActor
 final class Dashboard: NSObject, NSPopoverDelegate, NSViewToolTipOwner {
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private var keyMonitor: Any?
+    var onHost: ((String) -> Void)?
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let icon = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "HostLoad")
     private let onSettings: () -> Void
     private let onRefresh: () -> Void
     private let onQuit: () -> Void
     private var rows: [HostRow] = []
     private var settings = Settings()
-    private var popover: NSPopover?
+    private(set) var popover: NSPopover?
     private var lastUpdate: Date?
     private var menuRows: [HostRow] = []
     private var summary: StatusSummary?
@@ -296,6 +404,8 @@ final class Dashboard: NSObject, NSPopoverDelegate, NSViewToolTipOwner {
         item.button?.target = self
         item.button?.action = #selector(togglePanel)
         if let button = item.button {
+            button.imageScaling = .scaleNone
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
             button.postsFrameChangedNotifications = true
             NotificationCenter.default.addObserver(self, selector: #selector(updateHelpRegions), name: NSView.frameDidChangeNotification, object: button)
         }
@@ -304,6 +414,7 @@ final class Dashboard: NSObject, NSPopoverDelegate, NSViewToolTipOwner {
 
     func update(rows: [HostRow], settings: Settings) {
         let now = Date()
+        let rows = settings.present(rows)
         let ordered = StatusSummary.ordered(rows, settings: settings, now: now)
         let changed = menuChanged(rows: ordered, settings: settings, now: now)
         menuRows = ordered
@@ -386,16 +497,28 @@ final class Dashboard: NSObject, NSPopoverDelegate, NSViewToolTipOwner {
     }
 
     @objc private func togglePanel() {
+        if NSApp.currentEvent?.type == .rightMouseDown || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            dismissPanel()
+            guard let button = item.button else { return }
+            contextMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY), in: button)
+            return
+        }
         if let popover, popover.isShown { popover.performClose(nil) }
         else { showPanel() }
     }
 
-    func showPanel() {
+    @objc func showPanel() {
         guard let button = item.button, popover?.isShown != true else { return }
         let panel = DashboardPanel(onSettings: { [weak self] in
             self?.popover?.performClose(nil)
             self?.onSettings()
-        }, onRefresh: onRefresh, onQuit: onQuit)
+        }, onRefresh: onRefresh)
+        panel.onHost = onHost
+        panel.resize = { [weak self] size in
+            guard let self, let pop = self.popover, pop.isShown else { return }
+            pop.contentSize = size
+            self.keepPanelVisible()
+        }
         panel.update(rows: rows, settings: settings, now: Date())
         let popover = NSPopover()
         popover.behavior = .transient
@@ -404,313 +527,110 @@ final class Dashboard: NSObject, NSPopoverDelegate, NSViewToolTipOwner {
         popover.contentViewController = panel
         popover.contentSize = panel.preferredContentSize
         self.popover = popover
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        guard popover.isShown, let window = popover.contentViewController?.view.window else { return }
+        window.makeKey()
+        button.highlight(true)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.popover?.isShown == true else { return event }
+            if event.keyCode == 53 {
+                self.popover?.performClose(nil)
+                return nil
+            }
+            if event.modifierFlags.contains(.command) {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case ",":
+                    self.openSettings()
+                    return nil
+                case "r":
+                    if !event.modifierFlags.contains(.shift), let selected = (self.popover?.contentViewController as? DashboardPanel)?.expanded {
+                        self.onHost?(selected)
+                    } else { self.onRefresh() }
+                    return nil
+                case "q":
+                    self.onQuit()
+                    return nil
+                default: break
+                }
+            }
+            return event
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(dismissPanel),
+            name: NSApplication.didResignActiveNotification, object: NSApp)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(dismissPanel),
+            name: NSWindow.didResignKeyNotification, object: window)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(
+            self, selector: #selector(dismissPanel), name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil)
+        workspace.addObserver(
+            self, selector: #selector(frontAppChanged(_:)), name: NSWorkspace.didActivateApplicationNotification,
+            object: nil)
+        keepPanelVisible()
     }
-
+    // A menu extra can show without ever owning the key window, so a resign event alone is insufficient.
+    @objc private func frontAppChanged(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        dismissPanel()
+    }
+    @objc private func dismissPanel() { popover?.performClose(nil) }
+    func popoverWillClose(_ notification: Notification) {
+        guard notification.object as? NSPopover === popover else { return }
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        item.button?.highlight(false)
+        NotificationCenter.default.removeObserver(
+            self, name: NSApplication.didResignActiveNotification, object: NSApp)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.removeObserver(self, name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        workspace.removeObserver(self, name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    }
+    private func keepPanelVisible() {
+        guard let pop = popover, pop.isShown, let window = pop.contentViewController?.view.window else { return }
+        let rect = window.frame
+        let screens = NSScreen.screens
+        if !screens.contains(where: { $0.frame.contains(rect) }) {
+            let anchor = item.button?.window?.frame ?? .zero
+            let screen =
+                screens.first { $0.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) }
+                ?? screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? screens.first
+            guard let screen else { return }
+            let visible = screen.visibleFrame.insetBy(dx: 6, dy: 3)
+            let x = screen.frame.intersects(anchor) ? anchor.midX - rect.width / 2 : visible.maxX - rect.width
+            let top = min(visible.maxY, screen.frame.maxY - NSStatusBar.system.thickness - 4)
+            window.setFrameOrigin(
+                NSPoint(
+                    x: max(visible.minX, min(visible.maxX - rect.width, x)),
+                    y: max(visible.minY, top - rect.height)))
+        }
+    }
+    func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        let rows: [(String, Selector, String)] = [
+            ("主机概览", #selector(showPanel), ""), ("全部刷新", #selector(refreshAll), "r"),
+            ("设置", #selector(openSettings), ","), ("退出 HostLoad", #selector(quit), "q"),
+        ]
+        for (index, r) in rows.enumerated() {
+            if index == 3 { menu.addItem(.separator()) }
+            let option = menu.addItem(withTitle: r.0, action: r.1, keyEquivalent: r.2)
+            option.target = self
+        }
+        return menu
+    }
+    @objc private func refreshAll() { onRefresh() }
+    @objc private func openSettings() { dismissPanel(); onSettings() }
+    @objc private func quit() { onQuit() }
     func popoverDidClose(_ notification: Notification) {
         if notification.object as? NSPopover === popover {
             popover = nil
         }
-    }
-}
-
-// AppKit reapplies the preferred scroller style when the view enters a window.
-private final class PanelScrollView: NSScrollView {
-    override var scrollerStyle: NSScroller.Style {
-        get { super.scrollerStyle }
-        set { super.scrollerStyle = .overlay }
-    }
-}
-
-@MainActor
-final class DashboardPanel: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
-    private let scroll = PanelScrollView()
-    private let table = NSTableView()
-    private let countLabel = NSTextField(labelWithString: "")
-    private let empty = NSTextField(labelWithString: "尚未选择主机，请在设置中添加。")
-    private let onSettings: () -> Void
-    private let onRefresh: () -> Void
-    private let onQuit: () -> Void
-    private var rows: [HostRow] = []
-    private var settings = Settings()
-    private var now = Date()
-
-    init(onSettings: @escaping () -> Void, onRefresh: @escaping () -> Void, onQuit: @escaping () -> Void) {
-        self.onSettings = onSettings
-        self.onRefresh = onRefresh
-        self.onQuit = onQuit
-        super.init(nibName: nil, bundle: nil)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func loadView() {
-        let root = Surface(InstrumentStyle.canvas)
-        root.frame = NSRect(origin: .zero, size: preferredContentSize)
-        let heading = NSTextField(labelWithString: "HostLoad")
-        heading.font = .systemFont(ofSize: 20, weight: .bold)
-        countLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
-        countLabel.textColor = InstrumentStyle.secondary
-        let title = NSStackView(views: [heading, countLabel])
-        title.orientation = .vertical
-        title.alignment = .leading
-        title.spacing = 1
-        let mark = HostLoadMark()
-        mark.widthAnchor.constraint(equalToConstant: 37).isActive = true
-        mark.heightAnchor.constraint(equalToConstant: 37).isActive = true
-        let header = NSStackView(views: [mark, title])
-        header.spacing = 10
-
-        let column = NSTableColumn(identifier: .init("host"))
-        column.resizingMask = .autoresizingMask
-        column.minWidth = 1
-        table.addTableColumn(column)
-        table.style = .plain
-        table.headerView = nil
-        table.intercellSpacing = .zero
-        table.rowHeight = HostCell.height
-        table.selectionHighlightStyle = .none
-        table.backgroundColor = .clear
-        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        table.setAccessibilityLabel("主机负载与内存压力")
-        table.dataSource = self
-        table.delegate = self
-        table.autoresizingMask = [.width]
-        scroll.hasHorizontalScroller = false
-        scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .overlay
-        scroll.autohidesScrollers = true
-        scroll.borderType = .noBorder
-        scroll.drawsBackground = false
-        scroll.documentView = table
-        empty.textColor = .secondaryLabelColor
-
-        func button(_ title: String, symbol: String, action: Selector) -> NSButton {
-            let button = NSButton(image: InstrumentStyle.icon(symbol, size: 14) ?? NSImage(), target: self, action: action)
-            button.bezelStyle = .accessoryBarAction
-            button.imagePosition = .imageOnly
-            button.toolTip = title
-            button.setAccessibilityLabel(title)
-            button.widthAnchor.constraint(equalToConstant: 30).isActive = true
-            return button
-        }
-        let refresh = button("立即采样", symbol: "arrow.clockwise", action: #selector(refreshPressed))
-        let prefs = button("设置", symbol: "slider.horizontal.3", action: #selector(settingsPressed))
-        let more = button("更多操作", symbol: "ellipsis", action: #selector(morePressed(_:)))
-        let actions = NSStackView(views: [refresh, prefs, more])
-        actions.spacing = 3
-        for element in [header, scroll, empty, actions] as [NSView] {
-            element.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(element)
-        }
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 17),
-            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 13),
-            actions.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -13),
-            actions.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            scroll.topAnchor.constraint(equalTo: root.topAnchor, constant: 64),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -6),
-            empty.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
-            empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor)
-        ])
-        view = root
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        let width = scroll.contentSize.width
-        guard width > 0, let column = table.tableColumns.first else { return }
-        if table.frame.width != width { table.setFrameSize(NSSize(width: width, height: table.frame.height)) }
-        if abs(column.width - width) > 0.5 { column.width = width }
-    }
-
-    func update(rows: [HostRow], settings: Settings, now: Date) {
-        let sameHosts = self.rows.elementsEqual(rows, by: { $0.id == $1.id })
-        self.rows = rows
-        self.settings = settings
-        self.now = now
-        let height = rows.isEmpty ? 145 : 70 + CGFloat(min(rows.count, 5)) * HostCell.height
-        let screenLimit = (NSScreen.main?.visibleFrame.height ?? 800) - 55
-        let size = NSSize(width: 478, height: min(height, max(145, screenLimit)))
-        if preferredContentSize != size { preferredContentSize = size }
-        _ = view
-        let online = rows.filter { !HostMetrics(row: $0, now: now, interval: settings.interval).muted }.count
-        countLabel.stringValue = "\(online)/\(rows.count) 台在线  ·  每 \(settings.interval) 秒采样"
-        empty.isHidden = !rows.isEmpty
-        if !sameHosts { table.reloadData(); return }
-        let range = table.rows(in: table.visibleRect)
-        guard range.location != NSNotFound, range.location < rows.count else { return }
-        for index in range.location..<min(NSMaxRange(range), rows.count) {
-            if let cell = table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HostCell {
-                cell.configure(row: rows[index], settings: settings, now: now)
-            }
-        }
-    }
-
-    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard rows.indices.contains(row) else { return nil }
-        let id = NSUserInterfaceItemIdentifier("HostCell")
-        let cell = tableView.makeView(withIdentifier: id, owner: self) as? HostCell ?? HostCell(frame: .zero)
-        cell.identifier = id
-        cell.configure(row: rows[row], settings: settings, now: now)
-        return cell
-    }
-
-    @objc private func morePressed(_ sender: NSButton) {
-        let menu = NSMenu()
-        menu.addItem(withTitle: "退出 HostLoad", action: #selector(quitPressed), keyEquivalent: "q").target = self
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
-    }
-    @objc private func refreshPressed() { onRefresh() }
-    @objc private func settingsPressed() { onSettings() }
-    @objc private func quitPressed() { onQuit() }
-}
-
-private final class HostCell: NSTableCellView {
-    static let height: CGFloat = 145
-    private let device = NSImageView()
-    private let sampleTime = NSTextField(labelWithString: "")
-    private let memoryDetail = NSTextField(labelWithString: "")
-    private static let sampleDate: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        return formatter
-    }()
-    private let name = NSTextField(labelWithString: "")
-    private let state = NSTextField(labelWithString: "")
-    private let info = NSTextField(labelWithString: "")
-    private let windows = ["1 分钟", "5 分钟", "15 分钟"].map(NSTextField.init(labelWithString:))
-    private let values = (0..<3).map { _ in NSTextField(labelWithString: "") }
-    private let memory = NSTextField(labelWithString: "")
-    override var isFlipped: Bool { true }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        name.font = .systemFont(ofSize: 15.5, weight: .semibold)
-        state.alignment = .right
-        sampleTime.alignment = .right
-        for field in windows + [state, info, sampleTime, memoryDetail] {
-            field.font = .systemFont(ofSize: 11, weight: .regular)
-            field.textColor = InstrumentStyle.secondary
-        }
-        for value in values { value.font = .monospacedDigitSystemFont(ofSize: 23, weight: .semibold) }
-        memory.font = .systemFont(ofSize: 14, weight: .semibold)
-        device.imageScaling = .scaleNone
-        device.contentTintColor = InstrumentStyle.accent
-        addSubview(device)
-        for field in [name, state, info, memory, sampleTime, memoryDetail] + windows + values {
-            field.lineBreakMode = .byTruncatingTail
-            addSubview(field)
-        }
-        memoryDetail.alignment = .right
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func layout() {
-        super.layout()
-        let margin: CGFloat = 17
-        let width = max(0, bounds.width - 2 * margin)
-        device.frame = NSRect(x: margin, y: 13, width: 32, height: 32)
-        name.frame = NSRect(x: margin + 40, y: 10, width: max(0, width - 140), height: 21)
-        info.frame = NSRect(x: margin + 40, y: 31, width: max(0, width - 138), height: 16)
-        state.frame = NSRect(x: margin + width - 88, y: 11, width: 88, height: 18)
-        sampleTime.frame = NSRect(x: margin + width - 90, y: 31, width: 90, height: 15)
-        for i in windows.indices {
-            let left = margin + CGFloat(i) * width / 3
-            values[i].frame = NSRect(x: left, y: 51, width: width / 3 - 6, height: 30)
-            windows[i].frame = NSRect(x: left, y: 81, width: width / 3 - 6, height: 17)
-        }
-        let verdictWidth = min(width, 116)
-        memory.frame = NSRect(x: margin, y: 109, width: verdictWidth, height: 22)
-        memoryDetail.frame = NSRect(x: memory.frame.maxX + 6, y: 112, width: max(0, width - verdictWidth - 6), height: 17)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        let rect = NSRect(x: 0.5, y: 0.5, width: bounds.width - 1, height: bounds.height - 7)
-        let card = NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12)
-        InstrumentStyle.card.setFill(); card.fill()
-        InstrumentStyle.line.setStroke(); card.lineWidth = 0.7; card.stroke()
-        let tile = NSBezierPath(roundedRect: device.frame, xRadius: 8, yRadius: 8)
-        InstrumentStyle.accentWash.setFill(); tile.fill()
-        InstrumentStyle.line.setFill()
-        NSRect(x: 17, y: 102, width: max(0, bounds.width - 34), height: 0.7).fill()
-    }
-
-    private static func formatRate(_ bytesPerSecond: Double) -> String {
-        if bytesPerSecond == 0 { return "0 B/s" }
-        if bytesPerSecond < 1024 { return bytesPerSecond < 1 ? "<1 B/s" : String(format: "%.0f B/s", bytesPerSecond) }
-        if bytesPerSecond < 1_048_576 { return String(format: "%.1f KiB/s", bytesPerSecond / 1024) }
-        return String(format: "%.1f MiB/s", bytesPerSecond / 1_048_576)
-    }
-
-    func configure(row: HostRow, settings: Settings, now: Date) {
-        let metrics = HostMetrics(row: row, now: now, interval: settings.interval)
-        name.stringValue = row.title
-        name.toolTip = row.title
-        name.textColor = metrics.muted ? .secondaryLabelColor : .labelColor
-        state.stringValue = "●  " + metrics.state
-        state.toolTip = metrics.sampleHelp
-        state.textColor = metrics.muted ? InstrumentStyle.secondary : InstrumentStyle.levels[0]
-        state.font = .systemFont(ofSize: 11, weight: .medium)
-        let symbol = row.id == "local" ? "laptopcomputer" : (row.reading?.platform == "Darwin" ? "desktopcomputer" : "server.rack")
-        if device.identifier?.rawValue != symbol {
-            device.image = InstrumentStyle.icon(symbol, size: 15)
-            device.identifier = .init(symbol)
-        }
-        var metadata = "尚无成功采样"
-        sampleTime.stringValue = ""
-        sampleTime.toolTip = nil
-        if let reading = row.reading {
-            metadata = "\(reading.platform == "Darwin" ? "macOS" : reading.platform)  ·  \(reading.cores) 核"
-            sampleTime.stringValue = "采样 " + Self.sampleDate.string(from: reading.date)
-            sampleTime.toolTip = DateFormatter.localizedString(from: reading.date, dateStyle: .medium, timeStyle: .medium)
-        }
-        info.stringValue = row.error ?? metadata
-        info.toolTip = row.error.map { metadata + " · " + $0 } ?? metadata
-        for i in values.indices {
-            let value = metrics.load(at: i, thresholds: settings.thresholds)
-            values[i].stringValue = value.text
-            values[i].textColor = value.color
-            let description = metrics.loadHelp(at: i, thresholds: settings.thresholds)
-            values[i].toolTip = description
-            windows[i].toolTip = description
-            values[i].setAccessibilityLabel(description)
-        }
-        let mac = row.reading?.platform == "Darwin"
-        let pressure = metrics.memory
-        memory.stringValue = pressure.token + "  " + pressure.verdict
-        memory.textColor = pressure.color
-        let explanation = metrics.memoryHelp
-        memory.toolTip = explanation
-        memory.setAccessibilityLabel(pressure.verdict + "。" + explanation)
-        guard let reading = row.reading else {
-            memoryDetail.stringValue = ""
-            memoryDetail.toolTip = nil
-            memoryDetail.setAccessibilityLabel(nil)
-            return
-        }
-        let detail: String
-        if mac {
-            let compressed = reading.compressedBytes.map { String(format: "%.2f GiB", Double($0) / 1_073_741_824) } ?? "—"
-            let rate = reading.swapOutBytesPerSecond.map(Self.formatRate) ?? "—"
-            detail = "压缩 \(compressed)  ·  换出 \(rate)"
-            let swap = reading.swapOutBytesPerSecond.map { $0 == 0 ? "这段时间没有新换出。" : "这段时间有内存页被写到磁盘。" } ?? "需要两次有换出计数的连续采样才能计算。"
-            memoryDetail.toolTip = "压缩器占用 \(compressed) 物理内存，用来存放压缩后的内存页。换出 \(rate) 是两次连续采样间写到磁盘的平均速率。\(swap)"
-        } else {
-            let psi = reading.psi.map { String(format: "%.2f%%", $0) } ?? "—"
-            detail = "可用 " + reading.capacityFigures + "  ·  PSI " + psi
-            memoryDetail.toolTip = reading.capacityDescription + "。可用内存是 Linux 估计能供新应用使用、无需换出的容量，包含可回收的缓存。\n" + explanation
-        }
-        if metrics.muted { memoryDetail.toolTip = metrics.sampleHelp + "\n" + (mac ? (memoryDetail.toolTip ?? detail) : reading.capacityDescription) }
-        memoryDetail.stringValue = detail
-        memoryDetail.setAccessibilityLabel(memoryDetail.toolTip ?? detail)
     }
 }

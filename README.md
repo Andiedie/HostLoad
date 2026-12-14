@@ -1,32 +1,95 @@
-# HostLoad
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-HostLoad 是一个用 Swift 和 AppKit 编写的 macOS 菜单栏应用。在一处查看本机和多台 SSH 主机的 1、5、15 分钟平均负载，以及每台机器的内存压力。远端支持 macOS 和 Linux，通过系统自带的命令采样。
+<h1 align="center">
+  <img src="docs/images/icon.png" width="76" alt=""><br>
+  HostLoad
+</h1>
 
-## 安装与使用
+<p align="center">See load averages and memory pressure for your Mac and remote hosts in the menu bar.<br>HostLoad reads macOS and Linux metrics over SSH. There’s nothing to install on the remote machines.</p>
 
-1. 在 [Releases](https://github.com/Andiedie/HostLoad/releases/latest) 下载适用于 Apple Silicon 的 ZIP，解压后将 `HostLoad.app` 移到「应用程序」。预编译包支持 macOS 13 及以上，使用 ad hoc 签名。
-2. 打开 HostLoad，点击菜单栏读数，再点设置。到「主机」勾选本机、`~/.ssh/config` 中的主机别名，或手动添加目标。远端需要已信任的主机密钥，以及可供 SSH 非交互登录的密钥或 SSH Agent。
-3. 在「显示」设置菜单栏的主机台数、是否显示隐藏数量 `+N`，以及固定顺序或压力优先。「采样」可调整刷新间隔，默认为 15 秒。
+<p align="center">
+  <a href="https://github.com/Andiedie/HostLoad/actions/workflows/ci.yml"><img alt="macOS CI" src="https://github.com/Andiedie/HostLoad/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Andiedie/HostLoad/commits/main/"><img alt="Last commit on main" src="https://img.shields.io/github/last-commit/Andiedie/HostLoad/main?label=updated&amp;color=276e78"></a>
+  <a href="https://github.com/Andiedie/HostLoad/releases/latest"><img alt="Latest downloadable release" src="https://img.shields.io/github/v/release/Andiedie/HostLoad?label=zip&amp;color=286895"></a>
+</p>
 
-负载数字的颜色取决于平均负载除以逻辑核心数，箭头表示同一周期的负载较上一次采样上升、平稳或下降。将指针停在数字或内存符号上可以查看判断依据。展开面板可查看全部主机。
+<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="#first-run">First run</a> · <a href="#screenshots">Screenshots</a> · <a href="https://github.com/Andiedie/HostLoad/issues">Issues</a></p>
 
-macOS 的内存状态来自系统报告的压力等级，并附有压缩器占用和换出速率。Linux 使用内存 PSI `some avg60` 衡量至少一个任务因内存压力停顿的时间占比，HostLoad 在达到 10% 时提示吃紧。
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
+    <img width="288" src="docs/images/menu.png" alt="Three lines of menu bar readings, with three more hosts in the popover">
+  </picture>
+</p>
 
-## 命令行快照
+<p align="center">
+  <img width="393" src="docs/images/overview.png" alt="Six hosts with 1, 5 and 15 minute load averages and memory status">
+  <img width="326" src="docs/images/detail.png" alt="Build expanded to show eight cores, per-core load and Linux memory stalls">
+</p>
 
-下面的命令会按应用里勾选的主机采样一次，将结果写到终端后退出。
+<p align="center"><em>HostLoad 2.0.0 on macOS. These are native windows with simulated hosts and readings. The interface is in Simplified Chinese.</em></p>
 
-```sh
-/Applications/HostLoad.app/Contents/MacOS/HostLoad --snapshot
-```
+**Build is getting busier.** Its one-minute load is 9.16 across eight logical cores, or 1.15 per core. The arrow compares it with the previous sample. Click the row to see why the memory warning appeared. Over the last minute, at least one task was waiting for memory 13.7% of the time.
 
-## 从源码构建
+## Install
 
-在装有 Xcode Command Line Tools 的 Mac 上运行以下命令。构建产物位于 `build/HostLoad.app`。
+1. On an Apple silicon Mac running macOS 13 or later, download the ZIP and its `.sha256` file from [Releases](https://github.com/Andiedie/HostLoad/releases/latest).
+2. In the download folder, run `shasum -a 256 -c HostLoad-2.0.0-arm64.zip.sha256`. Look for `OK`, unzip the archive and move `HostLoad.app` to Applications.
+3. Open HostLoad and look in the menu bar. The download has an ad hoc signature and is not notarized by Apple. If macOS blocks it, read [Apple’s guidance](https://support.apple.com/en-us/102445) before proceeding.
+
+**Upgrading from 1.4?** Quit the old app before replacing it. HostLoad keeps your selected hosts, interval and menu style. To switch to the layout pictured above, choose **设置 → 菜单栏 → 显示样式 → 纵向紧凑**.
+
+## First run
+
+- A new installation monitors this Mac every 15 seconds. In **设置 → 主机** (Hosts), select an alias from `~/.ssh/config` or add a destination manually. Use a host you already trust and can reach without an interactive SSH prompt.
+- Open **菜单栏** (Menu bar) to drag hosts into order, edit short labels, select a time window or enable **开机启动** (Open at login). A label leaves the SSH destination unchanged. The menu can show three hosts while all six continue sampling.
+- Click a row to expand it. Click the circular arrow at the right to refresh only that machine. Right-click the menu bar item for settings, refresh all or quit.
+
+[Read the guide](docs/usage.md) for shortcuts, memory metrics, connection troubleshooting and the `--snapshot` command.
+
+## Screenshots
+
+<details>
+<summary>macOS memory and offline hosts</summary>
+
+<p align="center">
+  <img width="368" src="docs/images/local.png" alt="Compressed memory and swap-out rate on a Mac">
+  <img width="368" src="docs/images/offline.png" alt="Last known values and a retry button after a timeout">
+</p>
+
+</details>
+
+<details>
+<summary>Menu preview, display names and host selection</summary>
+
+<p align="center">
+  <img width="368" src="docs/images/settings.png" alt="Menu style, login item and custom order">
+  <img width="368" src="docs/images/hosts.png" alt="Search for SSH aliases or enter a host">
+</p>
+
+</details>
+
+<details>
+<summary>Sampling and SSH settings</summary>
+
+<p align="center">
+  <img width="368" src="docs/images/sampling.png" alt="Interval, timeout and color thresholds">
+  <img width="368" src="docs/images/ssh.png" alt="SSH agent and connection test">
+</p>
+
+</details>
+
+## Build from source
+
+Install Xcode or its Command Line Tools on macOS, then run the following commands.
 
 ```sh
 git clone https://github.com/Andiedie/HostLoad.git
 cd HostLoad
-./build.sh
+sh build.sh
 open build/HostLoad.app
 ```
+
+Run `sh scripts/check.sh` for the test suite and a signed build.
+
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Report an issue](https://github.com/Andiedie/HostLoad/issues/new/choose) · [MIT](LICENSE) · [Acknowledgments](NOTICE.md)
