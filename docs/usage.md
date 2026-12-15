@@ -16,7 +16,13 @@ In **设置 → 菜单栏**, choose a load window and set **最多显示** to th
 
 The bar shows average load divided by logical core count. Its midpoint is 1 per core and the bar fills at 2. The number alongside is the original load average. Load is a measure of work on the system and can exceed the core count. It does not give CPU utilization. Colors change at 0.7, 1 and 1.5 per core by default. Edit those three thresholds under **采样**. A change of at most 0.10 or 5% of the previous value, whichever is larger, counts as steady.
 
-**固定顺序** follows your list. **内存压力优先** moves hosts with memory pressure to the front of the menu. **内存压力或高负载优先** also considers high load in the selected window. Ties respect your list. Open the overview to see the full list in your chosen order.
+## Sort hosts
+
+Choose the menu bar order under **设置 → 菜单栏 → 排序**. Click the menu bar reading and use the dropdown beside **主机概览** to sort all monitored hosts. Both dropdowns offer the same choices and save them independently. Changes take effect immediately. Hover over the selection for an explanation.
+
+- **固定顺序** uses the list you arrange under **设置 → 菜单栏**. **主机名称** sorts by display name, including short labels.
+- **内存压力优先** puts hosts with memory alerts first. **内存压力或高负载优先** also checks per-core load over the current display interval. Critical memory pressure or very high load comes first, followed by memory warnings or high load. Ties keep the fixed order.
+- Pick a 1, 5 or 15 minute load to see the highest readings in that column first. To compare machines with different core counts, choose **每核负载** for the same interval. This divides load by the number of logical cores. The order updates with new samples. Ties keep the fixed order and hosts without a valid current reading come last.
 
 ## Inspect a reading
 

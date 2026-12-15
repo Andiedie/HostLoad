@@ -83,10 +83,10 @@ struct HostMetrics {
         return psi >= Self.psiWarning ? .warning : .normal
     }
 
-    func menuPriority(_ settings: Settings) -> Int {
+    func priority(_ settings: Settings, includeLoad: Bool) -> Int {
         guard !muted else { return 0 }
         let pressure = measuredPressure?.rawValue ?? 0
-        guard settings.menuOrder == .pressureFirst else { return pressure }
+        guard includeLoad else { return pressure }
         let load = loadLevel(at: settings.menuWindow, thresholds: settings.thresholds) ?? 0
         return max(pressure, load - 1)
     }
@@ -166,6 +166,38 @@ extension Settings {
     }
 }
 
+extension HostOrder {
+    func ordered(_ rows: [HostRow], settings: Settings, now: Date) -> [HostRow] {
+        let index: Int
+        switch self {
+        case .fixed: return rows
+        case .name: return rows.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .memoryFirst, .pressureFirst:
+            var critical = [HostRow](), warning = [HostRow](), other = [HostRow]()
+            for row in rows {
+                let metrics = HostMetrics(row: row, now: now, interval: settings.interval)
+                switch metrics.priority(settings, includeLoad: self == .pressureFirst) {
+                case 2: critical.append(row)
+                case 1: warning.append(row)
+                default: other.append(row)
+                }
+            }
+            return critical + warning + other
+        case .load1, .perCore1: index = 0
+        case .load5, .perCore5: index = 1
+        case .load15, .perCore15: index = 2
+        }
+        let perCore = self == .perCore1 || self == .perCore5 || self == .perCore15
+        // Compute one sort key per host. Swift's stable sort keeps the configured order for ties.
+        return rows.map { row -> (row: HostRow, key: Double) in
+            let metrics = HostMetrics(row: row, now: now, interval: settings.interval)
+            guard !metrics.muted, let r = row.reading, r.loads.indices.contains(index),
+                  r.loads[index].isFinite, r.loads[index] >= 0, !perCore || r.cores > 0 else { return (row, -1) }
+            return (row, perCore ? r.loads[index] / Double(r.cores) : r.loads[index])
+        }.sorted { $0.key > $1.key }.map(\.row)
+    }
+}
+
 struct StatusSummary {
     enum HelpTarget: Equatable {
         case memory(Int), load(Int), more(Int), overview
@@ -186,19 +218,6 @@ struct StatusSummary {
     private(set) var width: CGFloat = 0
     let accessibility: String
     private let gap: CGFloat
-
-    static func ordered(_ rows: [HostRow], settings: Settings, now: Date) -> [HostRow] {
-        guard settings.menuOrder != .fixed else { return rows }
-        var critical = [HostRow](), warning = [HostRow](), other = [HostRow]()
-        for row in rows {
-            switch HostMetrics(row: row, now: now, interval: settings.interval).menuPriority(settings) {
-            case 2: critical.append(row)
-            case 1: warning.append(row)
-            default: other.append(row)
-            }
-        }
-        return critical + warning + other
-    }
 
     init(orderedRows rows: [HostRow], settings: Settings, now: Date) {
         let compact = settings.menuStyle == 1
@@ -415,7 +434,7 @@ final class Dashboard: NSObject, NSPopoverDelegate, NSViewToolTipOwner {
     func update(rows: [HostRow], settings: Settings) {
         let now = Date()
         let rows = settings.present(rows)
-        let ordered = StatusSummary.ordered(rows, settings: settings, now: now)
+        let ordered = settings.menuOrder.ordered(rows, settings: settings, now: now)
         let changed = menuChanged(rows: ordered, settings: settings, now: now)
         menuRows = ordered
         self.rows = rows

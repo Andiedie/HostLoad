@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var settings = Settings.load()
+    private var settings = Settings.loadForApp()
     private lazy var monitor = Monitor(settings: settings)
     private var dashboard: Dashboard?
     private var latest: [HostRow] = []

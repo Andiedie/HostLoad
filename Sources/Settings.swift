@@ -3,16 +3,53 @@ import Darwin
 import ServiceManagement
 import Foundation
 
-enum MenuOrder: Int, Codable, CaseIterable {
-    case fixed, memoryFirst, pressureFirst
+// Persisted values 0, 1 and 2 come from the original menu bar preferences.
+enum HostOrder: Int, Codable, CaseIterable {
+    case fixed = 0, name = 3, memoryFirst = 1, pressureFirst = 2
+    case load1 = 4, load5 = 5, load15 = 6, perCore1 = 7, perCore5 = 8, perCore15 = 9
 
     var title: String {
         switch self {
         case .fixed: return "固定顺序"
+        case .name: return "主机名称"
         case .memoryFirst: return "内存压力优先"
         case .pressureFirst: return "内存压力或高负载优先"
+        case .load1: return "1 分钟负载 ↓"
+        case .load5: return "5 分钟负载 ↓"
+        case .load15: return "15 分钟负载 ↓"
+        case .perCore1: return "1 分钟每核负载 ↓"
+        case .perCore5: return "5 分钟每核负载 ↓"
+        case .perCore15: return "15 分钟每核负载 ↓"
         }
     }
+
+    func help(window: Int) -> String {
+        switch self {
+        case .fixed: return "按「设置 → 菜单栏」中手动排列的顺序显示。"
+        case .name: return "按主机的显示名称排序。填了简称的主机按简称排。"
+        case .memoryFirst: return "内存严重不足的主机排最前，其次是内存吃紧的主机。同级按固定顺序排列。"
+        case .pressureFirst:
+            let minutes = [1, 5, 15][(0...2).contains(window) ? window : 0]
+            return "内存吃紧或最近 \(minutes) 分钟的每核负载达到「高」时优先显示。按两者中较高的告警等级排列，同级按固定顺序排列。"
+        case .load1, .load5, .load15:
+            return "按所选周期的平均负载从高到低排列。没有有效读数的主机排在最后。"
+        case .perCore1, .perCore5, .perCore15:
+            return "用所选周期的平均负载除以逻辑核心数，从高到低排列。没有有效读数的主机排在最后。"
+        }
+    }
+}
+
+extension NSPopUpButton {
+    func configureHostOrder(_ selection: HostOrder) {
+        for option in HostOrder.allCases {
+            if option == .memoryFirst || option == .load1 || option == .perCore1 { menu?.addItem(.separator()) }
+            addItem(withTitle: option.title)
+            lastItem?.representedObject = option
+        }
+        selectItem(withTitle: selection.title)
+    }
+
+    var selectedHostOrder: HostOrder { selectedItem?.representedObject as? HostOrder ?? .fixed }
 }
 
 struct Settings: Codable, Equatable {
@@ -27,7 +64,7 @@ struct Settings: Codable, Equatable {
     var menuStyle = 3
     var menuHostLimit = 3
     var showOverflow = true
-    var menuOrder = MenuOrder.fixed
+    var menuOrder = HostOrder.fixed
 
     var names: [String: String] = [:]
     var ranking: [String] = []
@@ -55,6 +92,22 @@ struct Settings: Codable, Equatable {
     static let intervalRange = 3...3600
     static let timeoutRange = 1...300
     private static let storageKey = "HostLoad.settings.v1"
+
+    static let panelOrderKey = "HostLoad.panelOrder.v1"
+
+    // Resolve the retired link once, before the user can edit the menu bar order.
+    static func loadForApp(from store: UserDefaults = .standard) -> Settings {
+        let settings = load(from: store)
+        if let legacy = store.object(forKey: panelOrderKey) as? String {
+            let options: [String: HostOrder] = [
+                "menu": settings.menuOrder, "fixed": .fixed, "name": .name, "memory": .memoryFirst,
+                "load1": .load1, "load5": .load5, "load15": .load15,
+                "perCore1": .perCore1, "perCore5": .perCore5, "perCore15": .perCore15
+            ]
+            if let order = options[legacy] { store.set(order.rawValue, forKey: panelOrderKey) }
+        }
+        return settings
+    }
 
     static func load() -> Settings { load(from: .standard) }
 
@@ -99,7 +152,7 @@ extension Settings {
         names = (try? values.decode([String: String].self, forKey: .names)) ?? [:]
         ranking = (try? values.decode([String].self, forKey: .ranking)) ?? []
         showOverflow = (try? values.decode(Bool.self, forKey: .showOverflow)) ?? showOverflow
-        menuOrder = (try? values.decode(MenuOrder.self, forKey: .menuOrder)) ?? menuOrder
+        menuOrder = (try? values.decode(HostOrder.self, forKey: .menuOrder)) ?? menuOrder
         if let custom = try? values.decode([Double].self, forKey: .thresholds), Self.validThresholds(custom) { thresholds = custom }
         if let path = try? values.decode(String.self, forKey: .agent), Self.validAgent(path) { agent = path }
     }

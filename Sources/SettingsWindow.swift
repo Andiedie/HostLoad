@@ -85,9 +85,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         memory.state = settings.showMemory ? .on : .off
         hostLimit.stringValue = String(settings.menuHostLimit)
         overflow.state = settings.showOverflow ? .on : .off
-        order.addItems(withTitles: MenuOrder.allCases.map(\.title))
-        order.selectItem(at: settings.menuOrder.rawValue)
-        order.toolTip = "优先显示最新采样有内存压力的主机；也可纳入负载达到「高」的主机。同级保持原顺序。"
+        order.configureHostOrder(settings.menuOrder)
         for (field, value) in zip(thresholds, settings.thresholds) { field.stringValue = String(value) }
         menuWindow.addItems(withTitles: ["1 分钟", "5 分钟", "15 分钟"])
         menuWindow.selectItem(at: settings.menuWindow)
@@ -348,8 +346,8 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         return page([
             row([headingForField("显示样式"), menuStyle, menuWindow, preview]),
             row([memory, overflow, NSView(), loginApproval, loginToggle]),
-            row([headingForField("最多显示"), hostLimit, headingForField("台"), NSView(), order]),
-            row([heading("显示顺序"), NSView(), help("拖动排序，右侧可填写简称")]), scroll
+            row([headingForField("最多显示"), hostLimit, headingForField("台"), NSView(), headingForField("排序"), order]),
+            row([heading("固定顺序"), NSView(), help("拖动调整顺序，右侧可填写简称")]), scroll
         ], fillsHeight: true)
     }
 
@@ -428,6 +426,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         overflow.isEnabled = hasText
         memory.isEnabled = hasText
         menuWindow.isEnabled = hasText
+        order.toolTip = order.selectedHostOrder.help(window: menuWindow.indexOfSelectedItem)
     }
 
     @objc private func reloadHosts() {
@@ -465,7 +464,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             return row
         }
         let now = Date()
-        let sorted = StatusSummary.ordered(rows, settings: current, now: now)
+        let sorted = current.menuOrder.ordered(rows, settings: current, now: now)
         let menu = StatusSummary(orderedRows: sorted, settings: current, now: now)
         preview.image = menu.image() ?? InstrumentStyle.icon("waveform.path.ecg", size: 15)
         preview.setAccessibilityLabel(menu.accessibility)
@@ -668,7 +667,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
                               thresholds: levels, showMemory: memory.state == .on,
                               menuWindow: menuWindow.indexOfSelectedItem, agent: (path as NSString).expandingTildeInPath,
                               menuStyle: menuStyle.indexOfSelectedItem, menuHostLimit: count,
-                              showOverflow: overflow.state == .on, menuOrder: MenuOrder(rawValue: order.indexOfSelectedItem) ?? .fixed)
+                              showOverflow: overflow.state == .on, menuOrder: order.selectedHostOrder)
         notice.stringValue = ""
         result.names = current.names
         result.ranking = current.ranking

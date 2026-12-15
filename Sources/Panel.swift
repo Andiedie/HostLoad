@@ -19,13 +19,20 @@ final class DashboardPanel: NSViewController, NSTableViewDataSource, NSTableView
     private let empty = NSTextField(labelWithString: "尚未选择主机，请在设置中添加。")
     private let onSettings: () -> Void
     private let onRefresh: () -> Void
+    private let orderButton = NSPopUpButton()
+    // Keep this view preference independent of edits in an open settings window.
+    private let store: UserDefaults
+    private var order: HostOrder
+    private var fixedRows: [HostRow] = []
     private var rows: [HostRow] = []
     private var settings = Settings()
     private var now = Date()
 
-    init(onSettings: @escaping () -> Void, onRefresh: @escaping () -> Void) {
+    init(onSettings: @escaping () -> Void, onRefresh: @escaping () -> Void, store: UserDefaults = .standard) {
         self.onSettings = onSettings
         self.onRefresh = onRefresh
+        self.store = store
+        order = HostOrder(rawValue: store.integer(forKey: Settings.panelOrderKey)) ?? .fixed
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -41,9 +48,16 @@ final class DashboardPanel: NSViewController, NSTableViewDataSource, NSTableView
         }
         let title = NSTextField(labelWithString: "主机概览")
         title.font = .systemFont(ofSize: 15.5, weight: .semibold)
-        pin(title, 17, 13, 155, 23)
-        pin(TapButton(.zero, title: "全部刷新", icon: "arrow.clockwise", help: "全部刷新 ⇧⌘R", blue: true, action: onRefresh), 246, 9, 96, 31)
-        pin(TapButton(.zero, title: "设置", icon: "gearshape", help: "设置 ⌘,", action: onSettings), 347, 9, 72, 31)
+        pin(title, 17, 13, 72, 23)
+        orderButton.controlSize = .small
+        orderButton.font = .systemFont(ofSize: 12)
+        orderButton.configureHostOrder(order)
+        orderButton.setAccessibilityLabel("概览排序")
+        orderButton.target = self
+        orderButton.action = #selector(changeOrder)
+        pin(orderButton, 92, 12, 164, 25)
+        pin(TapButton(.zero, title: "全部刷新", icon: "arrow.clockwise", help: "全部刷新 ⇧⌘R", blue: true, action: onRefresh), 260, 9, 90, 31)
+        pin(TapButton(.zero, title: "设置", icon: "gearshape", help: "设置 ⌘,", action: onSettings), 354, 9, 65, 31)
         pin(Surface(.separatorColor), 0, 48, width, 1)
         for (i, text) in ["主机", "1 分钟", "5 分钟", "15 分钟", "内存压力"].enumerated() {
             let label = NSTextField(labelWithString: text)
@@ -92,7 +106,15 @@ final class DashboardPanel: NSViewController, NSTableViewDataSource, NSTableView
         if abs(column.width - width) > 0.5 { column.width = width }
     }
 
-    func update(rows: [HostRow], settings: Settings, now: Date) {
+    @objc private func changeOrder() {
+        order = orderButton.selectedHostOrder
+        store.set(order.rawValue, forKey: Settings.panelOrderKey)
+        update(rows: fixedRows, settings: settings, now: now)
+    }
+
+    func update(rows fixedRows: [HostRow], settings: Settings, now: Date) {
+        self.fixedRows = fixedRows
+        let rows = order.ordered(fixedRows, settings: settings, now: now)
         let sameHosts = self.rows.elementsEqual(rows, by: { $0.id == $1.id })
         self.rows = rows
         self.settings = settings
@@ -100,6 +122,8 @@ final class DashboardPanel: NSViewController, NSTableViewDataSource, NSTableView
         if !rows.contains(where: { $0.id == expanded }) { expanded = nil }
         sizeToFit()
         _ = view
+        let help = order.help(window: settings.menuWindow)
+        if orderButton.toolTip != help { orderButton.toolTip = help }
         empty.isHidden = !rows.isEmpty
         if !sameHosts { table.reloadData(); return }
         let range = table.rows(in: table.visibleRect)

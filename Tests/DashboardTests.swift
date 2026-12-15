@@ -52,7 +52,10 @@ struct DashboardTests {
         print("Menu columns, load thresholds and overflow passed")
 
         _ = NSApplication.shared
-        let panel = DashboardPanel(onSettings: {}, onRefresh: {})
+        let suite = "HostLoad.dashboard-tests.\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        let panel = DashboardPanel(onSettings: {}, onRefresh: {}, store: store)
         panel.update(rows: hosts, settings: settings, now: now)
         let root = panel.view
         root.layoutSubtreeIfNeeded()
@@ -211,6 +214,94 @@ struct DashboardTests {
         panel.update(rows: [], settings: settings, now: now)
         precondition(table.numberOfRows == 0 && panel.expanded == nil)
         print("Offscreen AppKit host list, last sample metadata, compressor size, missing PSI and empty state passed")
+
+        panel.update(rows: [local, build, offline], settings: settings, now: now)
+        guard let order = root.subviews.compactMap({ $0 as? NSPopUpButton }).first,
+              order.accessibilityLabel() == "概览排序" else {
+            print("FAIL overview needs its own sort control")
+            exit(1)
+        }
+        func choose(_ title: String) {
+            guard order.itemTitles.contains(title) else { print("FAIL missing sort option \(title)"); exit(1) }
+            order.selectItem(withTitle: title)
+            precondition(NSApp.sendAction(order.action!, to: order.target, from: order))
+        }
+        precondition(order.titleOfSelectedItem == "固定顺序" && cellText(0).contains("本机"))
+        panel.toggle(local.id)
+        choose("1 分钟负载 ↓")
+        precondition(cellText(0).contains("build") && cellText(1).contains("本机") && cellText(2).contains("离线"))
+        precondition(panel.expanded == local.id && table.rect(ofRow: 1).height > table.rect(ofRow: 0).height)
+        let reopened = DashboardPanel(onSettings: {}, onRefresh: {}, store: store)
+        reopened.update(rows: [local, build], settings: settings, now: now)
+        let restored = reopened.view.subviews.compactMap { $0 as? NSPopUpButton }.first!
+        guard restored.titleOfSelectedItem == "1 分钟负载 ↓" else {
+            print("FAIL closing and reopening the overview lost its sort order")
+            exit(1)
+        }
+        choose("固定顺序")
+        precondition(cellText(0).contains("本机") && cellText(1).contains("build"))
+
+        func sample(_ name: String, _ cores: Int, _ loads: [Double], psi: Double? = 0, date: Date? = nil) -> HostRow {
+            let reading = Reading(date: date ?? now, platform: "Linux", cores: cores, loads: loads,
+                                  pressure: nil, compressedBytes: nil, psi: psi)
+            return HostRow(id: "ssh:" + name, title: name, reading: reading, error: nil)
+        }
+        let a = sample("box10", 8, [8, 5, 1])
+        let b = sample("box2", 2, [4, 1, 3])
+        let c = sample("box3", 4, [1, 6, 4], psi: 12)
+        func expectOrder(_ expected: [HostRow]) {
+            precondition(table.numberOfRows == expected.count)
+            for (i, row) in expected.enumerated() {
+                precondition(cellText(i).contains(row.title), "Unexpected host in row \(i) for \(order.title)")
+            }
+        }
+        panel.update(rows: [c, a, b], settings: settings, now: now)
+        for (title, expected) in [("1 分钟负载 ↓", [a,b,c]), ("5 分钟负载 ↓", [c,a,b]), ("15 分钟负载 ↓", [c,b,a]),
+                                  ("1 分钟每核负载 ↓", [b,a,c]), ("5 分钟每核负载 ↓", [c,a,b]), ("15 分钟每核负载 ↓", [b,c,a])] {
+            choose(title)
+            expectOrder(expected)
+        }
+        let old = sample("old", 4, [90, 90, 90], date: now.addingTimeInterval(-360))
+        let invalid = sample("bad", 1, [.nan, -1])
+        let pending = HostRow(id: "wait", title: "waiting", reading: nil, error: nil)
+        let tied = sample("tie", 2, [4, 1, 3])
+        panel.update(rows: [old, tied, invalid, pending, a, b], settings: settings, now: now)
+        expectOrder([tied, b, a, old, invalid, pending])
+        choose("1 分钟负载 ↓")
+        expectOrder([a, tied, b, old, invalid, pending])
+        let hotter = sample("box2", 2, [11, 1, 3])
+        panel.update(rows: [a, hotter], settings: settings, now: now)
+        expectOrder([hotter, a])
+        var prefs = Settings()
+        prefs.menuOrder = .fixed
+        prefs.menuHostLimit = 1
+        panel.update(rows: [a, b, c], settings: prefs, now: now)
+        choose("内存压力或高负载优先")
+        precondition(!order.itemTitles.contains("跟随菜单栏"))
+        guard order.toolTip?.contains("1 分钟") == true, order.toolTip?.contains("每核负载") == true else {
+            print("FAIL overview must explain the current high-load period without opening settings")
+            exit(1)
+        }
+        expectOrder([b, a, c])
+        prefs.menuOrder = .memoryFirst
+        panel.update(rows: [a, b, c], settings: prefs, now: now)
+        expectOrder([b, a, c])
+        prefs.menuWindow = 1
+        panel.update(rows: [a, b, c], settings: prefs, now: now)
+        precondition(order.toolTip?.contains("5 分钟") == true)
+        expectOrder([c, a, b])
+        choose("内存压力优先")
+        expectOrder([c, a, b])
+        choose("主机名称")
+        expectOrder([b, c, a])
+        let first = table.view(atColumn: 0, row: 0, makeIfNecessary: true)!
+        first.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "刷新" }!.performClick(nil)
+        precondition(refreshes == [offline.id, b.id])
+        choose("固定顺序")
+        expectOrder([a, b, c])
+        precondition(order.cell!.cellSize.width <= order.frame.width)
+        precondition(root.subviews.filter { $0 !== order && !$0.isHidden }.allSatisfy { !$0.frame.intersects(order.frame) })
+        print("PASS independent overview order, persistence, live ranking, ties and row actions")
     }
 }
 #endif

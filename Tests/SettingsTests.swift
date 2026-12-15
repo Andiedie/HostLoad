@@ -70,6 +70,28 @@ struct SettingsTests {
         precondition(decoded.hosts == ["A", "b"] && decoded.thresholds == [0.7, 1, 1.5])
         precondition(decoded.interval == 15 && decoded.menuWindow == 0 && decoded.menuHostLimit == 4 && decoded.menuOrder == .fixed && decoded.showOverflow)
         print("Settings defaults, persistence, empty selection and migration passed")
+        let key = "HostLoad.panelOrder.v1"
+        for (legacy, menu, expected) in [("menu", HostOrder.pressureFirst, HostOrder.pressureFirst),
+                                         ("menu", .memoryFirst, .memoryFirst), ("menu", .fixed, .fixed),
+                                         ("memory", .fixed, .memoryFirst), ("name", .fixed, .name),
+                                         ("load1", .fixed, .load1), ("load5", .fixed, .load5), ("load15", .fixed, .load15),
+                                         ("perCore1", .fixed, .perCore1), ("perCore5", .fixed, .perCore5),
+                                         ("perCore15", .fixed, .perCore15), ("fixed", .pressureFirst, .fixed)] {
+            var prefs = settings
+            prefs.menuOrder = menu
+            prefs.save(to: store)
+            store.set(legacy, forKey: key)
+            let loaded = Settings.loadForApp(from: store)
+            guard store.object(forKey: key) as? Int == expected.rawValue && loaded == prefs else {
+                print("FAIL legacy overview order \(legacy) must resolve at upgrade, before opening the panel")
+                exit(1)
+            }
+            prefs.menuOrder = .name
+            prefs.save(to: store)
+            _ = Settings.loadForApp(from: store)
+            precondition(store.object(forKey: key) as? Int == expected.rawValue)
+        }
+        print("PASS old overview choices migrated once and remain independent")
         if CommandLine.arguments.contains("--real-discovery") {
             let aliases = SSHHosts.discover()
             precondition(aliases.allSatisfy(SSHHosts.isValid))
@@ -129,7 +151,34 @@ struct SettingsTests {
         let limit = labelledField("最多显示主机")
         let overflow = button("隐藏数量（+N）")
         let order = all.compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "主机顺序" }!
-        precondition(limit.integerValue == 10 && overflow.state == .off && order.indexOfSelectedItem == MenuOrder.pressureFirst.rawValue)
+        let suite = "HostLoad.sort-controls.\(UUID().uuidString)"
+        let overviewStore = UserDefaults(suiteName: suite)!
+        defer { overviewStore.removePersistentDomain(forName: suite) }
+        let panel = DashboardPanel(onSettings: {}, onRefresh: {}, store: overviewStore)
+        panel.update(rows: [], settings: settings, now: Date())
+        let overview = panel.view.subviews.compactMap { $0 as? NSPopUpButton }.first!
+        guard order.itemTitles == overview.itemTitles, !order.itemTitles.contains("跟随菜单栏"),
+              order.itemTitles.contains("内存压力或高负载优先"), order.itemTitles.contains("15 分钟每核负载 ↓") else {
+            print("FAIL menu bar and overview must offer identical concrete sort rules")
+            exit(1)
+        }
+        precondition(limit.integerValue == 10 && overflow.state == .off && order.titleOfSelectedItem == "内存压力或高负载优先")
+        guard order.toolTip?.contains("15 分钟") == true, order.toolTip?.contains("每核负载") == true else {
+            print("FAIL explain the active high-load period in place")
+            exit(1)
+        }
+        tabs.selectTabViewItem(at: 0)
+        content.layoutSubtreeIfNeeded()
+        precondition(order.cell!.cellSize.width <= order.frame.width)
+        for rule in HostOrder.allCases {
+            order.selectItem(withTitle: rule.title)
+            click(order)
+            precondition(applied.last?.menuOrder == rule)
+            precondition(overview.titleOfSelectedItem == "固定顺序")
+        }
+        order.selectItem(withTitle: "内存压力或高负载优先")
+        click(order)
+        applied.removeAll()
         for invalid in ["0", "-4", "1.5"] {
             limit.stringValue = invalid
             click(button("完成"))
@@ -137,7 +186,7 @@ struct SettingsTests {
         }
         limit.stringValue = "7"
         overflow.state = .on
-        order.selectItem(at: MenuOrder.memoryFirst.rawValue)
+        order.selectItem(withTitle: "内存压力优先")
         precondition(!all.compactMap { $0 as? NSTextField }.contains { $0.accessibilityLabel() == "趋势图时长" })
         field("interval").stringValue = "2"
         click(button("完成"))
