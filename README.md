@@ -23,26 +23,27 @@
 </p>
 
 <p align="center">
-  <img width="393" src="docs/images/overview.png" alt="Six hosts with 1, 5 and 15 minute load averages and memory status">
+  <img width="393" src="docs/images/overview.png" alt="Six hosts sorted by one-minute load per core, with Build first">
   <img width="326" src="docs/images/detail.png" alt="Build expanded to show eight cores, per-core load and Linux memory stalls">
 </p>
 
-<p align="center"><em>HostLoad 2.0.0 on macOS. These are native windows with simulated hosts and readings. The interface is in Simplified Chinese.</em></p>
+<p align="center"><em>HostLoad 2.1.0 on macOS with simulated hosts and readings. The interface is in Simplified Chinese.</em></p>
 
 **Build is getting busier.** Its one-minute load is 9.16 across eight logical cores, or 1.15 per core. The arrow compares it with the previous sample. Click the row to see why the memory warning appeared. Over the last minute, at least one task was waiting for memory 13.7% of the time.
 
 ## Install
 
 1. On an Apple silicon Mac running macOS 13 or later, download the ZIP and its `.sha256` file from [Releases](https://github.com/Andiedie/HostLoad/releases/latest).
-2. In the download folder, run `shasum -a 256 -c HostLoad-2.0.0-arm64.zip.sha256`. Look for `OK`, unzip the archive and move `HostLoad.app` to Applications.
+2. In the download folder, run `shasum -a 256 -c HostLoad-2.1.0-arm64.zip.sha256`. Look for `OK`, unzip the archive and move `HostLoad.app` to Applications.
 3. Open HostLoad and look in the menu bar. The download has an ad hoc signature and is not notarized by Apple. If macOS blocks it, read [Apple’s guidance](https://support.apple.com/en-us/102445) before proceeding.
 
-**Upgrading from 1.4?** Quit the old app before replacing it. HostLoad keeps your selected hosts, interval and menu style. To switch to the layout pictured above, choose **设置 → 菜单栏 → 显示样式 → 纵向紧凑**.
+**Upgrading to 2.1.0?** Quit the old app before replacing it. HostLoad keeps your selected hosts, interval and menu style. To switch to the layout pictured above, choose **设置 → 菜单栏 → 显示样式 → 纵向紧凑**.
 
 ## First run
 
 - A new installation monitors this Mac every 15 seconds. In **设置 → 主机** (Hosts), select an alias from `~/.ssh/config` or add a destination manually. Use a host you already trust and can reach without an interactive SSH prompt.
 - Open **菜单栏** (Menu bar) to drag hosts into order, edit short labels, select a time window or enable **开机启动** (Open at login). A label leaves the SSH destination unchanged. The menu can show three hosts while all six continue sampling.
+- Click the menu bar reading and choose a sort order beside **主机概览** (Overview). To compare machines with different core counts, try **1 分钟每核负载 ↓** (one-minute load per core, highest first). The menu bar and overview share ten options and save their selections independently.
 - Click a row to expand it. Click the circular arrow at the right to refresh only that machine. Right-click the menu bar item for settings, refresh all or quit.
 
 [Read the guide](docs/usage.md) for shortcuts, memory metrics, connection troubleshooting and the `--snapshot` command.
